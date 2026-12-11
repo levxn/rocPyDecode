@@ -28,6 +28,8 @@ import argparse
 import ctypes
 from fractions import Fraction
 import hashlib
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -43,6 +45,35 @@ try:
 except ImportError as error:
     print(f"Skipping pyav_regression_test: {error}")
     sys.exit(77)
+
+
+def _record_functional_coverage(path, timestamp, expected, actual):
+    """Append a per-frame CPU(PyAV)-vs-GPU(rocDecode) hash-match tally as one JSON line.
+
+    This is a pure side channel for the functional-coverage report (see
+    rocPyDecode/coverage/generate_functional_report.py) - it does not affect
+    check_gpu_decode's own pass/fail (that is still decided solely by the
+    existing `assert expected and actual == expected` below, unchanged). Only
+    active when ROCPYDECODE_FUNCTIONAL_COVERAGE_FILE is set (e.g. by
+    coverage/run_coverage.sh); a no-op otherwise, including on any failure to
+    write, so it can never cause a test that would otherwise pass to fail.
+    """
+    out_path = os.environ.get("ROCPYDECODE_FUNCTIONAL_COVERAGE_FILE")
+    if not out_path:
+        return
+    frames_matched = sum(1 for a, e in zip(actual, expected) if a == e)
+    record = {
+        "path": str(path),
+        "timestamp": timestamp,
+        "frames_expected": len(expected),
+        "frames_actual": len(actual),
+        "frames_matched": frames_matched,
+    }
+    try:
+        with open(out_path, "a") as f:
+            f.write(json.dumps(record) + "\n")
+    except OSError:
+        pass
 
 
 def check_gpu_decode(path, timestamp=None):
@@ -77,6 +108,7 @@ def check_gpu_decode(path, timestamp=None):
             if packet.end_of_stream:
                 break
             packet = video_demuxer.DemuxFrame()
+        _record_functional_coverage(path, timestamp, expected, actual)
         assert expected and actual == expected, ("GPU pixels/timestamps differ", path, timestamp,
                                                  len(actual), len(expected))
     print("GPU_PIXELS_PASS", path.name, "seek", timestamp, "frames", len(actual))

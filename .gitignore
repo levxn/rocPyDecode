@@ -1,3 +1,7 @@
 build/
 rocPyDecode.egg-info
 .vscode/
+
+__pycache__/
+*.pyc
+*.pyo
